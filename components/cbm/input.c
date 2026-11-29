@@ -97,12 +97,16 @@ static void set_key(int key, bool down)
 
 /* ---- Typing ---- */
 
-#define TYPE_MAX    256
+#define TYPE_MAX    256         /* power of two */
 #define KEY_LSHIFT  15
 
+/* The text to type: cbm_type() adds at s_type_in, the emulation types from
+ * s_type_out (counts that run on); s_type_frame: the frames into the
+ * character at s_type_out
+ */
 static char s_type[TYPE_MAX];
-static volatile int s_type_len;
-static int s_type_pos, s_type_frame;
+static uint32_t s_type_in, s_type_out;
+static int s_type_frame;
 
 int cbm_ascii_key(char c, bool *shift)
 {
@@ -137,16 +141,23 @@ int cbm_ascii_key(char c, bool *shift)
 void cbm_type(const char *text)
 {
     LOCK();
-    size_t n = strlen(text);
-    if (n >= TYPE_MAX) {
-        n = TYPE_MAX - 1;
+    uint32_t in = s_type_in;
+    for (; *text && in - __atomic_load_n(&s_type_out, __ATOMIC_ACQUIRE) < TYPE_MAX; text++) {
+        s_type[in++ % TYPE_MAX] = *text;
     }
-    memcpy(s_type, text, n);
-    s_type[n] = 0;
-    s_type_len = n;
-    s_type_pos = 0;
-    s_type_frame = 0;
+    __atomic_store_n(&s_type_in, in, __ATOMIC_RELEASE);
     UNLOCK();
+}
+
+bool cbm_typing(void)
+{
+    return __atomic_load_n(&s_type_in, __ATOMIC_ACQUIRE) != __atomic_load_n(&s_type_out, __ATOMIC_ACQUIRE);
+}
+
+static void type_next(void)
+{
+    __atomic_store_n(&s_type_out, s_type_out + 1, __ATOMIC_RELEASE);
+    s_type_frame = 0;
 }
 
 /* Each character: down for 2 frames, up for 2 (the KERNAL scans 50 times
@@ -155,15 +166,14 @@ void cbm_type(const char *text)
  */
 static void type_frame(void)
 {
-    if (s_type_pos >= s_type_len) {
+    if (s_type_out == __atomic_load_n(&s_type_in, __ATOMIC_ACQUIRE)) {
         return;
     }
     bool shift;
-    int key = cbm_ascii_key(s_type[s_type_pos], &shift);
+    int key = cbm_ascii_key(s_type[s_type_out % TYPE_MAX], &shift);
     int phase = s_type_frame++;
     if (key < 0) {
-        s_type_pos++;
-        s_type_frame = 0;
+        type_next();
         return;
     }
     /* CP/M on the C128 scans one row an interrupt: longer there (chosen
@@ -182,8 +192,7 @@ static void type_frame(void)
         set_key(key, false);
         set_key(KEY_LSHIFT, false);
     } else if (phase >= hold * 2) {
-        s_type_pos++;
-        s_type_frame = 0;
+        type_next();
     }
 }
 

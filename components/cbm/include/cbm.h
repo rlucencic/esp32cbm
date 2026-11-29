@@ -198,10 +198,13 @@ enum {
 void cbm_key(uint8_t key, bool down);
 void cbm_keys_up(void);
 
-/* Type text: one key every few frames. PETSCII-ish: letters as unshifted
- * keys, '\n' is RETURN. Replaces what's still queued.
+/* Type text: one key every few frames, after what's still being typed (256
+ * characters waiting at most: the rest left out). PETSCII-ish: letters as
+ * unshifted keys, '\n' is RETURN.
  */
 void cbm_type(const char *text);
+/* Whether a key of typed text is still to come or still down */
+bool cbm_typing(void);
 
 /* The key for an ASCII character (*shift: with SHIFT); -1 if none */
 int cbm_ascii_key(char c, bool *shift);

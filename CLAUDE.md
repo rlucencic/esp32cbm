@@ -63,7 +63,8 @@ Console commands: the shared ones (`s` `L` `r` `F` `t` `i` `p`, see
 `emu/console.h`; `F <d> +` makes the model's blank disk) and the
 Commodore's (`main/main.c`): `k <n>` tap key n (row * 8 + column: 1 RETURN,
 63 RUN/STOP; 64-87 the C128's K rows, 88 RESTORE, 89 CAPS LOCK, 90 40/80),
-`K <n> 0|1`, `T <text>` type, `j <port> <bits>` joystick, `R <model>`
+`K <n> 0|1`, `T <text>` type (after what's still being typed), `j <port>
+<bits>` joystick, `R <model>`
 restart as 0 C64, 1 C128. 89 and 90 lock: `K 90 1` then `K 90 0` toggles.
 
 ## M5Stack Tab5
