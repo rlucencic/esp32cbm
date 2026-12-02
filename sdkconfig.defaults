@@ -24,7 +24,8 @@ CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 # Two 6502s, the VIC and the SID: their code needs more than 16 KB of
-# instruction cache (a busy drive ran at 74% with 16 KB, 93% with 32 KB)
+# instruction cache (the C64 loading from the 1541: 92-94% with 32 KB,
+# 64-66% with 16 KB, 2026-12-02 with the speaker on)
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 
 # FreeRTOS
@@ -34,8 +35,15 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
 # Console on the native USB port (USB-Serial-JTAG): fast screen dumps and
-# line commands (../esp32emu/components/emu/include/emu/console.h)
+# line commands (../esp32emu/components/emu/include/emu/console.h).
+# With CONFIG_EMU_SPEAKER the MAX98357A takes those pins: the console and
+# flashing move to the USB-to-UART port at 921600 baud.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Sound through the MAX98357A (setup screen Sound row). Native USB goes
+# away once the speaker starts; use the board's other USB port.
+CONFIG_EMU_SPEAKER=y
+CONFIG_EMU_SPEAKER_VOLUME=60
 
 # The emulation task keeps core 1 busy without idling
 # CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 is not set
@@ -57,6 +65,12 @@ CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=2
 CONFIG_BT_NIMBLE_MAX_CCCDS=8
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
+# The BLE controller's code in flash (PSRAM here), not internal RAM: ~20 KB
+# for the C64, which keeps the 32 KB instruction cache and runs the speaker
+# (2026-12-02: 8 KB of internal RAM free before, 68 bytes at the least
+# during an upload). ESP-IDF: Bluetooth slower, and unsure while flash is
+# erased (NVS writes)
+CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY=y
 CONFIG_BT_CTRL_PINNED_TO_CORE_0=y
 
 # SD card: FAT with long file names; disk images over 2 GB are not needed

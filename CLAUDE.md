@@ -191,6 +191,18 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 - Internal RAM: ~43 KB free while running (min ~26 KB) with the 32 KB
   instruction cache (`sdkconfig.defaults`); the 6502 core is in flash, its
   read-only data (the opcode jump table) in DRAM (`linker.lf`).
+  2026-12-02, with the speaker on (in the defaults since then): 8.0 KB
+  free, 68 bytes at the least during an upload (an 8 MB file, refused).
+  The BLE controller's code in flash (`CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY`,
+  19.4 KB of static internal RAM): 31.2 KB free, 23.3 KB the least, the
+  load below the same (94%); Bluetooth starts (no keyboard paired to try).
+  A 16 KB instruction cache instead (24 KB free) cost that load 94% ->
+  65%: not kept. The C64's own internal RAM: libcbm's 23.8 KB of `.bss`
+  (the two 1541s' state 9.6 KB, hot during a load; the machine 4.9 KB; the
+  C128's Z80 page tables 2 KB, `s_mask` 2 KB) and 4.3 KB of IRAM code.
+- Speed on the MaTouch, 2026-12-02 (speaker on, the user's C128 settings,
+  GO64 then `load"*",8` of big.d64's first file): the drive's light on for
+  ~95 s at 92-94% speed, core 1 100%; at BASIC 100%, core 1 ~41%.
 - Core 1: C64 at BASIC ~40% busy; KERNAL loading a 150-block file from the
   1541 96-100% speed; C128 at BASIC ~36%; CP/M at its prompt ~47%; CP/M
   loading from the 1571 (2 MHz) 70-90% speed.
