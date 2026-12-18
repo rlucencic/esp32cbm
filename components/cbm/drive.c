@@ -80,7 +80,7 @@ static bool s_1571;
 static uint8_t s_open[256];
 
 /* The computer's outputs with their times (true = pulled low) */
-static struct {
+static struct cbm_hist {
     uint64_t t;
     bool atn, clk, data;
     int16_t fast;                   /* a fast serial byte (C128), or -1 */
@@ -231,7 +231,7 @@ static void follow_computer(drive_t *d)
 {
     uint64_t now = to_computer(d, d->cpu.cycles);
     while (d->hist_pos != s_hist_head) {
-        const typeof(s_hist[0]) *h = &s_hist[d->hist_pos % HISTORY];
+        const struct cbm_hist *h = &s_hist[d->hist_pos % HISTORY];
         if (h->t > now) {
             break;
         }

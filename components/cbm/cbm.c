@@ -51,7 +51,14 @@ static const uint8_t pla[32][4] = {
     [14] = { M_RAM, M_RAM, M_IO, M_KERNAL },
     [15] = { M_ROML, M_BASIC, M_IO, M_KERNAL },
     /* EXROM 1, GAME 0: Ultimax */
-    [16 ... 23] = { M_ROML, M_OPEN, M_IO, M_ROMH },
+    [16] = { M_ROML, M_OPEN, M_IO, M_ROMH },
+    [17] = { M_ROML, M_OPEN, M_IO, M_ROMH },
+    [18] = { M_ROML, M_OPEN, M_IO, M_ROMH },
+    [19] = { M_ROML, M_OPEN, M_IO, M_ROMH },
+    [20] = { M_ROML, M_OPEN, M_IO, M_ROMH },
+    [21] = { M_ROML, M_OPEN, M_IO, M_ROMH },
+    [22] = { M_ROML, M_OPEN, M_IO, M_ROMH },
+    [23] = { M_ROML, M_OPEN, M_IO, M_ROMH },
     /* EXROM 1, GAME 1: no cartridge */
     [24] = { M_RAM, M_RAM, M_RAM, M_RAM },
     [25] = { M_RAM, M_RAM, M_CHAR, M_RAM },
