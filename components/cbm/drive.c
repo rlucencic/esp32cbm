@@ -55,7 +55,8 @@ typedef struct {
     /* the computer's bus outputs seen so far */
     uint32_t hist_pos;
     bool atn, clk, data;            /* from the computer, at this drive's time */
-    uint8_t pb1;                    /* VIA 1 port B as it drives the bus */
+    uint8_t pb1, pb1_prev;          /* VIA 1 port B as it drives the bus (and before last change) */
+    uint64_t pb1_time;              /* drive cycle of the last pb1 write (guards instruction overshoot) */
     uint32_t reads, writes;
 #ifdef CBM_DRIVE_METRICS
     struct {
@@ -152,14 +153,19 @@ static void set_speed(drive_t *d, int speed)
 
 /* ---- The bus ---- */
 
-static inline bool drive_data_out(const drive_t *d, bool atn_low)
+static inline uint8_t drive_pb1_at(const drive_t *d, uint64_t t)
 {
-    return (d->pb1 & 0x02) || (((d->pb1 >> 4) & 1) != atn_low);
+    return t < d->pb1_time ? d->pb1_prev : d->pb1;
 }
 
-static inline bool drive_clk_out(const drive_t *d)
+static inline bool drive_data_out(const drive_t *d, bool atn_low, uint8_t pb1)
 {
-    return d->pb1 & 0x08;
+    return (pb1 & 0x02) || (((pb1 >> 4) & 1) != atn_low);
+}
+
+static inline bool drive_clk_out(uint8_t pb1)
+{
+    return pb1 & 0x08;
 }
 
 void iec_computer_out(bool atn, bool clk, bool data)
@@ -171,7 +177,8 @@ void iec_computer_out(bool atn, bool clk, bool data)
     s_clk = clk;
     s_data = data;
     uint32_t i = s_hist_head % HISTORY;
-    s_hist[i].t = cbm_now();
+    /* CIA2 latches Port A at the end of the write cycle (falling phi2). */
+    s_hist[i].t = cbm_now() + 1;
     s_hist[i].atn = atn;
     s_hist[i].clk = clk;
     s_hist[i].data = data;
@@ -198,12 +205,14 @@ void iec_fast_out(uint8_t byte)
 
 void iec_computer_in(bool *clk, bool *data)
 {
+    uint64_t now = cbm_now();
     bool c = s_clk, dt = s_data;
     for (int i = 0; i < CBM_DRIVES; i++) {
         const drive_t *d = &s_drive[i];
         if (d->present) {
-            c |= drive_clk_out(d);
-            dt |= drive_data_out(d, s_atn);
+            uint8_t pb1 = drive_pb1_at(d, to_drive(d, now));
+            c |= drive_clk_out(pb1);
+            dt |= drive_data_out(d, s_atn, pb1);
         }
     }
     *clk = c;
@@ -217,8 +226,9 @@ static void drive_bus(const drive_t *d, bool *atn, bool *clk, bool *data)
     for (int i = 0; i < CBM_DRIVES; i++) {
         const drive_t *o = &s_drive[i];
         if (o->present) {
-            c |= drive_clk_out(o);
-            dt |= drive_data_out(o, d->atn);
+            uint8_t pb1 = o == d ? o->pb1 : drive_pb1_at(o, o->cpu.cycles);
+            c |= drive_clk_out(pb1);
+            dt |= drive_data_out(o, d->atn, pb1);
         }
     }
     *atn = d->atn;
@@ -265,6 +275,9 @@ static uint8_t via1_in(via_t *v, int port)
         /* 1571: PA0 the track 0 sensor, PA7 BYTE READY (both low) */
         return s_1571 ? (0x7E | (d->half_track == 0 ? 0 : 1) | (d->byte_ready ? 0 : 0x80)) : 0xFF;
     }
+    if (d->hist_pos != s_hist_head) {
+        follow_computer(d);
+    }
     bool atn, clk, data;
     drive_bus(d, &atn, &clk, &data);
     return (data ? 0x01 : 0) | (clk ? 0x04 : 0) | (atn ? 0x80 : 0) | ((d->unit - 8) << 5) | 0x1A;
@@ -276,7 +289,13 @@ static void via1_out(via_t *v, int port)
 {
     drive_t *d = v->ctx;
     if (port == 1) {
-        d->pb1 = via_port_out(v, 1);
+        uint8_t next = via_port_out(v, 1);
+        if (next != d->pb1) {
+            d->pb1_prev = d->pb1;
+            d->pb1 = next;
+            /* VIA1 latches Port B at the end of the write cycle (falling phi2). */
+            d->pb1_time = d->cpu.cycles + 1;
+        }
     } else if (s_1571) {
         /* 1571: PA1 fast serial out, PA2 the side, PA5 2 MHz */
         uint8_t pa = via_port_out(v, 0);
