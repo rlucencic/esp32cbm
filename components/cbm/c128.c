@@ -199,6 +199,13 @@ static void mcr_write(uint8_t v)
         mmu.c64_mode = true;
         CBM_LOG("C128: C64 mode");
         c128_enter_c64_mode();
+        /* C64 mode has no Z80: the 8502 takes the bus. At power-on with a
+         * C64 cartridge in (GAME or EXROM low) it's the Z80's BIOS that
+         * writes $F1 here, both at once; the 8502 then starts from its
+         * reset vector, the C64 KERNAL's, which starts the cartridge. GO64
+         * from the 8502 already has the bus.
+         */
+        cpu_select(false);
         return;
     }
     cpu_select(!(v & 0x01));
