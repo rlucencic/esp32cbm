@@ -83,7 +83,9 @@ the Z80 core (the C128's, shared with the CPC, the Spectrum and the MSX).
   the extra keys, CAPS LOCK and 40/80 DISPLAY
 - **Cartridges** (`.CRT`): normal 8 and 16 KB, Ultimax, Ocean, Fun Play,
   Super Games, System 3, Dinamic, Magic Desk, Simons' BASIC, EasyFlash
-  (read-only)
+  (read-only). Another kind (a freezer, Epyx Fastload ...) is refused with
+  its type number rather than run wrongly. On the C128 a C64 cartridge
+  starts the machine in C64 mode, as on the real one
 - **Programs** (`.PRG`, `.T64`) straight into memory, and RUN
 
 **Floppy drives**

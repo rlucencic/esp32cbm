@@ -174,6 +174,7 @@ void cbm_disk_status(cbm_disk_status_t *status);
  * resets. Not while cbm_run_frame() runs.
  */
 bool cbm_cart_insert(const char *path);
+const char *cbm_cart_error(void);        /* why cbm_cart_insert() refused the file */
 void cbm_cart_eject(void);
 const char *cbm_cart_path(void);
 const char *cbm_cart_info(void);            /* "Ocean, 128 KB" */

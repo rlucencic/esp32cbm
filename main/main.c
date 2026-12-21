@@ -396,7 +396,11 @@ static bool insert(int drive, const char *path)
     }
     switch (drive) {
     case DRIVE_CART:
-        return cbm_cart_insert(path);
+        if (!cbm_cart_insert(path)) {
+            emu_set_message(cbm_cart_error());
+            return false;
+        }
+        return true;
     case DRIVE_PROGRAM:
         /* into memory now (the machine must be at READY), or at the next start */
         if (s_started && !cbm_program_load(path, true)) {

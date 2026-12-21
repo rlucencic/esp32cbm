@@ -186,10 +186,19 @@ static inline uint16_t be16(const uint8_t *p)
     return (p[0] << 8) | p[1];
 }
 
+static char s_error[96];
+
+const char *cbm_cart_error(void)
+{
+    return s_error;
+}
+
 bool cbm_cart_insert(const char *path)
 {
+    s_error[0] = 0;
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
+        snprintf(s_error, sizeof(s_error), "Can't open the cartridge");
         return false;
     }
     fseek(f, 0, SEEK_END);
@@ -199,6 +208,22 @@ bool cbm_cart_insert(const char *path)
     bool ok = file && fread(file, 1, size, f) == (size_t)size;
     fclose(f);
     if (!ok || memcmp(file, "C64 CARTRIDGE   ", 16) != 0) {
+        free(file);
+        snprintf(s_error, sizeof(s_error), "Not a C64 cartridge (.CRT, \"C64 CARTRIDGE\")");
+        return false;
+    }
+    /* the hardware type first: one we don't emulate isn't loaded at all
+     * (mapped as a normal cartridge, its banking would run wild) */
+    static const char *const names[] = {
+        [0] = "Normal", [4] = "Simons' BASIC", [5] = "Ocean", [7] = "Fun Play", [8] = "Super Games",
+        [15] = "System 3", [17] = "Dinamic", [19] = "Magic Desk", [32] = "EasyFlash",
+    };
+    uint16_t hw = be16(file + 0x16);
+    const char *name = hw < sizeof(names) / sizeof(names[0]) && names[hw] ? names[hw] : NULL;
+    if (name == NULL) {
+        snprintf(s_error, sizeof(s_error), "CRT hardware type %u isn't supported (%.32s)", hw,
+                 (const char *)file + 0x20);
+        CBM_LOG("%s: %s", s_error, path);
         free(file);
         return false;
     }
@@ -233,16 +258,7 @@ bool cbm_cart_insert(const char *path)
     c.type = type;
     c.exrom0 = file[0x18] != 0;
     c.game0 = file[0x19] != 0;
-    static const char *const names[] = {
-        [0] = "Normal", [4] = "Simons' BASIC", [5] = "Ocean", [7] = "Fun Play", [8] = "Super Games",
-        [15] = "System 3", [17] = "Dinamic", [19] = "Magic Desk", [32] = "EasyFlash",
-    };
-    const char *name = type < sizeof(names) / sizeof(names[0]) && names[type] ? names[type] : NULL;
-    if (name == NULL) {
-        snprintf(c.info, sizeof(c.info), "type %u (not supported)", type);
-    } else {
-        snprintf(c.info, sizeof(c.info), "%s, %u KB", name, (unsigned)(total / 1024));
-    }
+    snprintf(c.info, sizeof(c.info), "%s, %u KB", name, (unsigned)(total / 1024));
     free(file);
     snprintf(c.path, sizeof(c.path), "%s", path);
     c.present = true;

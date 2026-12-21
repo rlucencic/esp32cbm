@@ -151,7 +151,11 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   each 8-pixel cell 10 wide.
 - `drive.c`, `via.c`, `gcr.c`: the drives (see Drives), D64/D71/G64 to GCR
   tracks and back.
-- `cart.c`, `prg.c`, `input.c` (matrix, K rows, locking keys, typing).
+- `cart.c` (CRT: types 0 normal 8/16 KB and Ultimax, 4 Simons' BASIC, 5
+  Ocean, 7 Fun Play, 8 Super Games, 15 System 3, 17 Dinamic, 19 Magic
+  Desk, 32 EasyFlash; any other hardware type refused with the reason,
+  `cbm_cart_error()`, since 2026-12-21: it was loaded and mapped as a
+  normal one), `prg.c`, `input.c` (matrix, K rows, locking keys, typing).
 
 ## Drives
 
@@ -252,6 +256,13 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   the "erased slot" check now allows a quarter of them.
 - **Typing under CP/M** needs keys held longer (one row scanned per
   interrupt), chosen once per key: the CPUs take turns during a disk access.
+- **A C64 cartridge on the C128 hung it at power-on** (2026-12-21): the
+  Z80's BIOS reads GAME/EXROM in $D505 and, with a cartridge, writes $F1
+  there (C64 mode and the 8502 at once); `mcr_write()` entered C64 mode
+  and returned before the CPU switch, so the Z80 ran on, RST 0 for ever.
+  GO64 never showed it (the 8502 already has the bus). C64 mode now hands
+  the bus to the 8502, which resets into the C64 KERNAL and starts the
+  cartridge, as a real C128 does. Found with `CBM_Z80TRACE`.
 - Host scripts: give the C64 ~150 frames and the C128 ~400 before typing;
   typing while BASIC is still printing loses keys.
 
@@ -355,6 +366,13 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
 - Not verified yet: sound on the speaker, a BLE keyboard on the Commodore,
   a physical joystick, the web page's drop area and broader game and demo
   compatibility.
+- **Cartridges** (2026-12-21, made CRTs: an 8 KB normal one with CBM80
+  whose code writes $A5 to $C000 and turns the border green, and the same
+  as hardware type 1): the C64 runs it; the C128 goes to C64 mode by
+  itself and runs it (it hung before, the lessons) and boots BASIC 7.0
+  without it; GO64 as before; type 1 refused on both ("CRT hardware type
+  1 isn't supported"). sdlcbm headless: the C128 with it from the command
+  line shows the green border, the type 1 file refused with the reason.
 - **Free disk space** (web page, `space.c`): the BAM's blocks free read
   from the live GCR (`gcr_read_sector()`: D64, D71, G64), counted at
   insert, eject and after a flush. Host: 662, 1327 and 584 blocks as the
@@ -376,6 +394,9 @@ bash -c '. $IDF_PATH/export.sh >/dev/null 2>&1; \
   every disk byte while SO is enabled.
 - No WD1770 MFM, no VDC interlace/light pen, FAST doesn't slow I/O.
 - PAL only, 6581 only; no datasette, REU, printer, 1351 mouse.
+- Cartridges: no freezers (Action Replay, Final Cartridge), Epyx Fastload,
+  C128 function ROMs (internal/external), GMod2 and the other CRT types;
+  not tried on the boards since the C128 fix.
 - Public on GitHub (`github.com/rlucencic/esp32cbm`, pushed to `main`).
   Licence: MIT (`LICENSE`).
 
