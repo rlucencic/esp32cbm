@@ -275,17 +275,44 @@ static struct {
     float f, q;                             /* coefficients */
     int32_t dc;
     uint64_t pos;                           /* cycle of the next sample */
+    volatile int model;                     /* 0 = 8580, 1 = 6581 */
+    int active_model;
 } ren;
 
 static void filter_coefficients(void)
 {
     uint16_t fc = (ren.reg[0x15] & 7) | (ren.reg[0x16] << 3);
-    float hz = 30.0f + fc * 5.8f;           /* 8580-like, 30 Hz - 12 kHz */
-    ren.f = 2.0f * sinf(3.14159265f * hz / CBM_AUDIO_HZ);
-    if (ren.f > 1.2f) {
-        ren.f = 1.2f;
+    int m = ren.active_model;
+    float hz;
+    if (m == 1) {
+        /* 6581 non-linear S-curve cutoff: ~220 Hz floor, steeper knee mid-range, ~11 kHz top */
+        float norm = (float)fc / 2047.0f;
+        float s = norm * norm * (3.0f - 2.0f * norm);
+        hz = 220.0f + (10800.0f * (0.25f * norm + 0.75f * s));
+    } else {
+        /* 8580 linear cutoff: ~30 Hz - 12.5 kHz */
+        hz = 30.0f + (float)fc * 6.08f;
     }
-    ren.q = 1.0f / (0.707f + (ren.reg[0x17] >> 4) / 15.0f * 2.0f);
+    /* 2x oversampled Chamberlin SVF coefficient */
+    float f = 2.0f * sinf(3.14159265f * hz / (2.0f * (float)CBM_AUDIO_HZ));
+    if (f > 1.0f) {
+        f = 1.0f;
+    }
+    ren.f = f;
+    float res = (float)(ren.reg[0x17] >> 4) / 15.0f;
+    ren.q = m == 1 ? (1.0f / (0.707f + res * 1.85f)) : (1.0f / (0.707f + res * 2.4f));
+}
+
+void cbm_sid_model(int model)
+{
+    __atomic_store_n(&ren.model, model ? 1 : 0, __ATOMIC_RELEASE);
+}
+
+static inline float soft_clip_6581(float x)
+{
+    /* Gentle odd-harmonic FET saturation for 6581 filter overdrive */
+    float ax = x < 0.0f ? -x : x;
+    return x / (1.0f + ax * 0.00012f);
 }
 
 static void synth_write(uint8_t reg, uint8_t v)
@@ -329,10 +356,22 @@ static int16_t sample(void)
             direct += out;
         }
     }
-    /* state variable filter */
-    float hp = filtered - ren.lp - ren.q * ren.bp;
-    ren.bp += ren.f * hp;
-    ren.lp += ren.f * ren.bp;
+    int m = __atomic_load_n(&ren.model, __ATOMIC_ACQUIRE);
+    if (m != ren.active_model) {
+        ren.active_model = m;
+        filter_coefficients();
+    }
+    /* 2x oversampled state-variable filter */
+    float hp = 0.0f;
+    for (int sub = 0; sub < 2; sub++) {
+        float in = m == 1 ? soft_clip_6581(filtered) : filtered;
+        hp = in - ren.lp - ren.q * ren.bp;
+        ren.bp += ren.f * hp;
+        ren.lp += ren.f * ren.bp;
+        if (m == 1) {
+            ren.bp = soft_clip_6581(ren.bp);
+        }
+    }
     float out = direct;
     if (mode & 0x10) {
         out += ren.lp;
@@ -343,10 +382,11 @@ static int16_t sample(void)
     if (mode & 0x40) {
         out += hp;
     }
-    /* the volume, with the DC the $D418 trick plays on: three voices at
-     * full volume (+-6144, and the DC) just fit 16 bits
+    /* the volume, with the DC the $D418 trick plays on: 6581 has a stronger
+     * mixer DC bias than 8580, making classic 6581 digi samples louder
      */
-    int32_t mix = (int32_t)((out + 1024.0f) * (mode & 15) * 0.3f);
+    float dc_bias = m == 1 ? 1536.0f : 768.0f;
+    int32_t mix = (int32_t)((out + dc_bias) * (mode & 15) * 0.3f);
     ren.dc += ((mix << 8) - ren.dc) >> 11;
     return clip16(mix - (ren.dc >> 8));
 }

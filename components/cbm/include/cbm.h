@@ -227,6 +227,9 @@ void cbm_joystick(int port, uint8_t bits);
 void cbm_mouse_enable(bool on);
 void cbm_mouse(int dx, int dy, uint8_t buttons);
 
+/* SID chip filter model: 0 = 8580 (linear cutoff, clean), 1 = 6581 (non-linear S-curve, warm saturation) */
+void cbm_sid_model(int model);
+
 /* Datasette (.TAP raw pulse images, v0 and v1) */
 bool cbm_tape_insert(const char *path);
 void cbm_tape_eject(void);
