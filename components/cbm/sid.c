@@ -236,7 +236,8 @@ void sid_write(uint8_t reg, uint8_t v)
 uint8_t sid_read(uint8_t reg)
 {
     switch (reg & 0x1F) {
-    case 0x19: case 0x1A: return 0xFF;      /* paddles */
+    case 0x19: return input_mouse_pot(0);
+    case 0x1A: return input_mouse_pot(1);
     case 0x1B: v3_update(); return wave_out(&sid.v3, 0) >> 4;
     case 0x1C: v3_update(); return sid.v3.env;
     default: return 0;                      /* write-only */

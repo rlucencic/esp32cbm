@@ -44,6 +44,9 @@ static struct {
     uint8_t row[11];            /* pressed columns per row (bit set = pressed); 8-10: K0-K2 */
     bool restore, caps, d40_80;
     uint8_t joy[2];             /* active-high CBM_JOY_* */
+    bool mouse_on;
+    int mouse_x, mouse_y;
+    uint8_t mouse_buttons;
 } in;
 
 static void push(const input_event_t *ev)
@@ -66,6 +69,18 @@ void cbm_joystick(int port, uint8_t bits)
 {
     input_event_t ev = { .type = EV_JOY, .code = port, .value = bits };
     push(&ev);
+}
+
+void cbm_mouse_enable(bool on)
+{
+    __atomic_store_n(&in.mouse_on, on, __ATOMIC_RELAXED);
+}
+
+void cbm_mouse(int dx, int dy, uint8_t buttons)
+{
+    __atomic_fetch_add(&in.mouse_x, dx, __ATOMIC_RELAXED);
+    __atomic_fetch_sub(&in.mouse_y, dy, __ATOMIC_RELAXED);
+    __atomic_store_n(&in.mouse_buttons, buttons, __ATOMIC_RELAXED);
 }
 
 void cbm_keys_up(void)
@@ -258,7 +273,31 @@ uint8_t input_rows(uint8_t columns)
 
 uint8_t input_joystick(int port)
 {
-    return ~(in.joy[(port - 1) & 1] & 0x1F);
+    uint8_t bits = in.joy[(port - 1) & 1] & 0x1F;
+    if (port == 1 && __atomic_load_n(&in.mouse_on, __ATOMIC_RELAXED)) {
+        uint8_t mb = __atomic_load_n(&in.mouse_buttons, __ATOMIC_RELAXED);
+        if (mb & 1) {
+            bits |= CBM_JOY_FIRE;       /* 1351 left button */
+        }
+        if (mb & 2) {
+            bits |= CBM_JOY_UP;         /* 1351 right button */
+        }
+    }
+    return ~bits;
+}
+
+uint8_t input_mouse_pot(int axis)
+{
+    if (!__atomic_load_n(&in.mouse_on, __ATOMIC_RELAXED)) {
+        return 0xFF;
+    }
+    /* CIA1 Port A bits 7:6 select paddle port: 01 = Port 1 */
+    uint8_t pa = (uint8_t)(cbm.cia1.pra | ~cbm.cia1.ddra);
+    if ((pa & 0xC0) != 0x40) {
+        return 0xFF;
+    }
+    int pos = __atomic_load_n(axis == 0 ? &in.mouse_x : &in.mouse_y, __ATOMIC_RELAXED);
+    return (uint8_t)(0x40 + (pos & 0x7F));
 }
 
 bool input_restore(void)

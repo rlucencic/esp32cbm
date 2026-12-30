@@ -153,6 +153,7 @@ uint8_t input_columns(uint8_t rows);
 uint8_t input_rows(uint8_t columns);
 uint8_t input_k_columns(uint8_t k_rows);    /* C128 K0-K2 */
 uint8_t input_joystick(int port);           /* active-low bits 0-4 */
+uint8_t input_mouse_pot(int axis);          /* SID POTX (0) / POTY (1) for 1351 mouse */
 bool input_restore(void);                   /* RESTORE is down */
 bool input_caps_lock(void);
 bool input_40_80(void);

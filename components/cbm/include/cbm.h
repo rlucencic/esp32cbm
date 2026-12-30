@@ -216,3 +216,7 @@ enum {
 };
 /* Port 1 or 2 */
 void cbm_joystick(int port, uint8_t bits);
+
+/* Commodore 1351 proportional mouse in control port 1 (SID POTX/POTY + fire/up) */
+void cbm_mouse_enable(bool on);
+void cbm_mouse(int dx, int dy, uint8_t buttons);
