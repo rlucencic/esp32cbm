@@ -95,6 +95,7 @@ void cia_write(cia_t *cia, uint8_t reg, uint8_t v);
 void cia_update(cia_t *cia);            /* timers up to *now */
 void cia_update_to(cia_t *cia, uint64_t now);
 void cia_tod_tick(cia_t *cia);          /* 50 Hz */
+void cia_flag(cia_t *cia, uint64_t at); /* FLAG pin falling edge (datasette) */
 void cia_sdr_in(cia_t *cia, uint8_t byte);  /* a byte shifted in */
 uint8_t cia_port_value(cia_t *cia, int port);   /* what the pins read */
 

@@ -226,3 +226,9 @@ void cbm_joystick(int port, uint8_t bits);
 /* Commodore 1351 proportional mouse in control port 1 (SID POTX/POTY + fire/up) */
 void cbm_mouse_enable(bool on);
 void cbm_mouse(int dx, int dy, uint8_t buttons);
+
+/* Datasette (.TAP raw pulse images, v0 and v1) */
+bool cbm_tape_insert(const char *path);
+void cbm_tape_eject(void);
+const char *cbm_tape_path(void);
+void cbm_tape_rewind(void);

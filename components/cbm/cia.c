@@ -356,6 +356,17 @@ static uint8_t bcd_inc(uint8_t v)
     return v;
 }
 
+void cia_flag(cia_t *c, uint64_t at)
+{
+    flag(c, ICR_FLAG, at);
+    if (c->irq_at < c->next_event) {
+        c->next_event = c->irq_at;
+        if (c->cpu) {
+            m6502_lower_until(c->cpu, c->next_event);
+        }
+    }
+}
+
 void cia_tod_tick(cia_t *c)
 {
     if (c->tod_stopped) {

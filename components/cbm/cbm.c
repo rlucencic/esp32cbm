@@ -151,22 +151,60 @@ uint8_t cbm_peek(uint16_t address)
     return 0xFF;
 }
 
+/* ---- Datasette (.TAP raw pulse images, v0 and v1) ---- */
+static struct {
+    uint8_t *data;
+    uint32_t len, pos;
+    uint8_t version;
+    bool motor;
+    uint64_t next_pulse;
+    char path[256];
+} s_tap = { .next_pulse = UINT64_MAX };
+
+static uint32_t tap_next_cycles(void)
+{
+    if (!s_tap.data || s_tap.pos >= s_tap.len) {
+        return 0;
+    }
+    uint8_t b = s_tap.data[s_tap.pos++];
+    if (b != 0) {
+        return (uint32_t)b * 8u;
+    }
+    if (s_tap.version >= 1 && s_tap.pos + 3 <= s_tap.len) {
+        uint32_t c = (uint32_t)s_tap.data[s_tap.pos] |
+                     ((uint32_t)s_tap.data[s_tap.pos + 1] << 8) |
+                     ((uint32_t)s_tap.data[s_tap.pos + 2] << 16);
+        s_tap.pos += 3;
+        return c ? c : 2048u;
+    }
+    return 2048u;
+}
+
+static bool tap_play_sense(void)
+{
+    return s_tap.data != NULL && s_tap.pos < s_tap.len;
+}
+
+static void tap_motor_update(bool on);
+static void update_events(void);
+
 /* The port's read values live in RAM $00/$01 (the CPU reads page 0 from
  * RAM directly)
  */
 static void port_changed(void)
 {
-    /* bits 0-2 and 4 (cassette sense: no key) read high as inputs, bit 5
-     * (motor) low; 3, 6 and 7 are unconnected and keep the level last
-     * driven for a while (a real C64 loses it in about a second). The
-     * C128 has CAPS LOCK on bit 6 (low: locked).
+    /* bits 0-2 and 4 (cassette sense: low when PLAY pressed) read high as
+     * inputs, bit 5 (motor) low; 3, 6 and 7 are unconnected and keep the
+     * level last driven for a while (a real C64 loses it in about a second).
+     * The C128 has CAPS LOCK on bit 6 (low: locked).
      */
     cbm.port_float = (cbm.port_float & ~cbm.port_ddr) | (cbm.port_data & cbm.port_ddr & 0xC8);
-    uint8_t in = 0x17 | cbm.port_float;
+    uint8_t in = (tap_play_sense() ? 0x07 : 0x17) | cbm.port_float;
     if (cbm.cfg.model == CBM_MODEL_C128) {
         in = (in & ~0x40) | (input_caps_lock() ? 0 : 0x40);
     }
     uint8_t v = (cbm.port_data & cbm.port_ddr) | (~cbm.port_ddr & in);
+    tap_motor_update((cbm.port_ddr & 0x20) != 0 && (cbm.port_data & 0x20) == 0);
     if (cbm.cfg.model == CBM_MODEL_C128) {
         /* (as VICE has it) CAPS LOCK picks the character set: the second
          * 4 KB while it's down. In C128 mode bit 0 (low) gives the CPU the
@@ -323,11 +361,110 @@ static void reu_write(uint16_t a, uint8_t v)
     }
 }
 
+static void tap_motor_update(bool on)
+{
+    if (on == s_tap.motor) {
+        return;
+    }
+    s_tap.motor = on;
+    if (on && tap_play_sense()) {
+        uint32_t dt = tap_next_cycles();
+        s_tap.next_pulse = dt ? cbm.clock + dt : UINT64_MAX;
+    } else {
+        s_tap.next_pulse = UINT64_MAX;
+    }
+    update_events();
+}
+
+static void tap_pulse(uint64_t at)
+{
+    cia_flag(&cbm.cia1, at);
+    if (s_tap.motor && tap_play_sense()) {
+        uint32_t dt = tap_next_cycles();
+        s_tap.next_pulse = dt ? at + dt : UINT64_MAX;
+    } else {
+        s_tap.next_pulse = UINT64_MAX;
+    }
+    if (!tap_play_sense()) {
+        port_changed();
+    }
+}
+
+bool cbm_tape_insert(const char *path)
+{
+    cbm_tape_eject();
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return false;
+    }
+    uint8_t hdr[20];
+    if (fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr) || memcmp(hdr, "C64-TAPE-RAW", 12) != 0 || hdr[12] > 1) {
+        fclose(f);
+        return false;
+    }
+    uint32_t len = (uint32_t)hdr[16] | ((uint32_t)hdr[17] << 8) | ((uint32_t)hdr[18] << 16) | ((uint32_t)hdr[19] << 24);
+    if (len == 0 || len > 4u * 1024u * 1024u) {
+        fclose(f);
+        return false;
+    }
+    uint8_t *buf = malloc(len);
+    if (!buf) {
+        fclose(f);
+        return false;
+    }
+    size_t got = fread(buf, 1, len, f);
+    fclose(f);
+    if (got == 0) {
+        free(buf);
+        return false;
+    }
+    s_tap.data = buf;
+    s_tap.len = (uint32_t)got;
+    s_tap.pos = 0;
+    s_tap.version = hdr[12];
+    s_tap.next_pulse = UINT64_MAX;
+    snprintf(s_tap.path, sizeof(s_tap.path), "%s", path);
+    if (cbm.cfg.ram) {
+        port_changed();
+    }
+    return true;
+}
+
+void cbm_tape_eject(void)
+{
+    free(s_tap.data);
+    s_tap.data = NULL;
+    s_tap.len = s_tap.pos = 0;
+    s_tap.motor = false;
+    s_tap.next_pulse = UINT64_MAX;
+    s_tap.path[0] = 0;
+    if (cbm.cfg.ram) {
+        port_changed();
+    }
+}
+
+const char *cbm_tape_path(void)
+{
+    return s_tap.data ? s_tap.path : NULL;
+}
+
+void cbm_tape_rewind(void)
+{
+    s_tap.pos = 0;
+    s_tap.next_pulse = UINT64_MAX;
+    if (cbm.cfg.ram) {
+        port_changed();
+    }
+}
+
 /* ---- I/O ---- */
 
 static void update_events(void)
 {
     s_next_event = cbm.cia1.next_event < cbm.cia2.next_event ? cbm.cia1.next_event : cbm.cia2.next_event;
+    if (s_tap.next_pulse < s_next_event) {
+        s_next_event = s_tap.next_pulse;
+    }
     m6502_lower_until(&cbm.cpu, cbm_cpu_time(s_next_event));   /* the CPU stops there (from an I/O access) */
 }
 
@@ -766,6 +903,9 @@ void CBM_HOT cbm_run_frame(void)
         uint64_t end = cbm.line_start + (uint64_t)line_cycles;
         while (cbm.clock < end) {
             if (cbm.clock >= s_next_event) {
+                if (cbm.clock >= s_tap.next_pulse) {
+                    tap_pulse(s_tap.next_pulse);
+                }
                 cia_update(&cbm.cia1);
                 cia_update(&cbm.cia2);
                 update_events();
