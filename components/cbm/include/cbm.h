@@ -60,6 +60,9 @@ typedef struct {
      */
     uint16_t *frame;
     uint16_t *vdc_frame;
+    /* Optional REU (RAM Expansion Unit, $DF00-$DF0A): NULL/0 = none */
+    uint8_t *reu;
+    uint32_t reu_size;          /* power of two, e.g. 512*1024 or 2*1024*1024 */
 } cbm_config_t;
 
 typedef struct {

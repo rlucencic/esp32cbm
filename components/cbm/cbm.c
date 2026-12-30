@@ -193,6 +193,136 @@ static void port_changed(void)
     cbm.zero_page[1] = v;
 }
 
+/* ---- REU (RAM Expansion Unit, $DF00-$DF0A: 1750 512 KB / 2 MB) ---- */
+static struct {
+    uint8_t status;             /* $DF00: bit 7 IRQ, 6 EOB, 5 verify fault, 4 size (>=256KB) */
+    uint8_t cmd;                /* $DF01: bit 7 exec, 5 autoload, 4 ff00-off, 1:0 type */
+    uint16_t c64_addr, c64_shadow;
+    uint32_t reu_addr, reu_shadow;
+    uint16_t len, len_shadow;
+    uint8_t imr;                /* $DF09: interrupt mask */
+    uint8_t acr;                /* $DF0A: bit 7 fix c64, bit 6 fix reu */
+    bool armed;                 /* waiting for a write to $FF00 */
+} reu;
+
+static void reu_reset(void)
+{
+    memset(&reu, 0, sizeof(reu));
+    reu.status = cbm.cfg.reu_size >= 256 * 1024 ? 0x10 : 0x00;
+    reu.cmd = 0x10;
+    reu.len = reu.len_shadow = 0xFFFF;
+    reu.imr = 0x1F;
+    reu.acr = 0x3F;
+}
+
+static void reu_execute(void)
+{
+    if (!cbm.cfg.reu || cbm.cfg.reu_size == 0) {
+        return;
+    }
+    uint32_t mask = cbm.cfg.reu_size - 1;
+    uint32_t count = reu.len == 0 ? 65536u : reu.len;
+    uint16_t ca = reu.c64_addr;
+    uint32_t ra = reu.reu_addr & mask;
+    uint8_t type = reu.cmd & 3;
+    uint8_t *ram = cbm.cfg.ram;
+    bool fix_c64 = (reu.acr & 0x80) != 0;
+    bool fix_reu = (reu.acr & 0x40) != 0;
+    bool verify_err = false;
+
+    for (uint32_t i = 0; i < count; i++) {
+        if (type == 0) {                /* C64 -> REU */
+            cbm.cfg.reu[ra] = ram[ca];
+        } else if (type == 1) {         /* REU -> C64 */
+            ram[ca] = cbm.cfg.reu[ra];
+        } else if (type == 2) {         /* Swap */
+            uint8_t t = ram[ca];
+            ram[ca] = cbm.cfg.reu[ra];
+            cbm.cfg.reu[ra] = t;
+        } else {                        /* Verify */
+            if (ram[ca] != cbm.cfg.reu[ra]) {
+                verify_err = true;
+                if (!fix_c64) ca++;
+                if (!fix_reu) ra = (ra + 1) & mask;
+                count -= i + 1;
+                break;
+            }
+        }
+        if (!fix_c64) ca++;
+        if (!fix_reu) ra = (ra + 1) & mask;
+    }
+    if (!verify_err) {
+        count = 1;
+    }
+    if (reu.cmd & 0x20) {               /* Autoload */
+        reu.c64_addr = reu.c64_shadow;
+        reu.reu_addr = reu.reu_shadow;
+        reu.len = reu.len_shadow;
+    } else {
+        reu.c64_addr = ca;
+        reu.reu_addr = ra;
+        reu.len = (uint16_t)count;
+    }
+    reu.cmd &= (uint8_t)~0x80;
+    reu.armed = false;
+    if (verify_err) {
+        reu.status |= 0x20;
+    } else {
+        reu.status |= 0x40;
+    }
+}
+
+static uint8_t reu_read(uint16_t a)
+{
+    switch (a & 0x1F) {
+    case 0: {
+        uint8_t s = reu.status;
+        reu.status &= (uint8_t)~0xE0;
+        return s;
+    }
+    case 1: return reu.cmd;
+    case 2: return (uint8_t)(reu.c64_addr & 0xFF);
+    case 3: return (uint8_t)(reu.c64_addr >> 8);
+    case 4: return (uint8_t)(reu.reu_addr & 0xFF);
+    case 5: return (uint8_t)((reu.reu_addr >> 8) & 0xFF);
+    case 6: return (uint8_t)((reu.reu_addr >> 16) | 0xF8);
+    case 7: return (uint8_t)(reu.len & 0xFF);
+    case 8: return (uint8_t)(reu.len >> 8);
+    case 9: return (uint8_t)(reu.imr | 0x1F);
+    case 10: return (uint8_t)(reu.acr | 0x3F);
+    default: return 0xFF;
+    }
+}
+
+static void reu_write(uint16_t a, uint8_t v)
+{
+    switch (a & 0x1F) {
+    case 1:
+        reu.cmd = v;
+        if (v & 0x80) {
+            if (v & 0x10) {
+                reu_execute();
+            } else {
+                reu.armed = true;
+                if (!c128_mode()) {
+                    cbm.cpu.wr[0xFF] = NULL;    /* trap $FF00 write in bus_write */
+                }
+            }
+        }
+        break;
+    case 2: reu.c64_addr = (reu.c64_addr & 0xFF00) | v; reu.c64_shadow = reu.c64_addr; break;
+    case 3: reu.c64_addr = (reu.c64_addr & 0x00FF) | ((uint16_t)v << 8); reu.c64_shadow = reu.c64_addr; break;
+    case 4: reu.reu_addr = (reu.reu_addr & 0xFFFF00u) | v; reu.reu_shadow = reu.reu_addr; break;
+    case 5: reu.reu_addr = (reu.reu_addr & 0xFF00FFu) | ((uint32_t)v << 8); reu.reu_shadow = reu.reu_addr; break;
+    case 6: reu.reu_addr = (reu.reu_addr & 0x00FFFFu) | ((uint32_t)(v & 0x1F) << 16); reu.reu_shadow = reu.reu_addr; break;
+    case 7: reu.len = (reu.len & 0xFF00) | v; reu.len_shadow = reu.len; break;
+    case 8: reu.len = (reu.len & 0x00FF) | ((uint16_t)v << 8); reu.len_shadow = reu.len; break;
+    case 9: reu.imr = v; break;
+    case 10: reu.acr = v; break;
+    default: break;
+    }
+}
+
 /* ---- I/O ---- */
 
 static void update_events(void)
@@ -286,6 +416,11 @@ uint8_t CBM_HOT cbm_io_read(uint16_t a)
         }
         return v;
     }
+    case 0xDF:
+        if (cbm.cfg.reu && cbm.cfg.reu_size) {
+            return reu_read(a);
+        }
+        return cart_io_read(a);
     default:
         return cart_io_read(a);
     }
@@ -326,6 +461,13 @@ void CBM_HOT cbm_io_write(uint16_t a, uint8_t v)
             update_events();
         }
         break;
+    case 0xDF:
+        if (cbm.cfg.reu && cbm.cfg.reu_size) {
+            reu_write(a, v);
+            break;
+        }
+        cart_io_write(a, v);
+        break;
     default:
         cart_io_write(a, v);
         break;
@@ -365,6 +507,17 @@ static void CBM_HOT bus_write(void *ctx, uint16_t a, uint8_t v)
     }
     if (a >= 0xFF00 && c128_mode()) {
         c128_page_ff_write(a, v);
+        if (a == 0xFF00 && reu.armed) {
+            reu_execute();
+        }
+        return;
+    }
+    if (a >= 0xFF00 && reu.armed) {
+        cbm.cfg.ram[a] = v;
+        if (a == 0xFF00) {
+            reu_execute();
+            mem_update();
+        }
         return;
     }
     /* ROM and unmapped areas: nothing (ROM areas write RAM, see map()) */
@@ -483,6 +636,7 @@ void cbm_reset(void)
     cia_reset(&cbm.cia1);
     cia_reset(&cbm.cia2);
     vic_reset();
+    reu_reset();
     sid_reset();
     input_reset();
     drives_reset();
