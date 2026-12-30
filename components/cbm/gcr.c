@@ -200,6 +200,9 @@ static void decode_track(const uint8_t *t, uint16_t len, int track, int sides, u
 
 bool gcr_read_sector(const gcr_disk_t *d, int track, int sector, uint8_t *out)
 {
+    if (d->mfm) {
+        return false;
+    }
     int i = d->g64 ? (track - 1) * 2 : track_index(track, d->sides);
     if (track < 1 || i >= GCR_HALF_TRACKS * 2 || d->track[i] == NULL || d->len[i] == 0) {
         return false;
@@ -346,6 +349,45 @@ static bool load_d64(gcr_disk_t *d, const uint8_t *f, long size, bool d71)
     return true;
 }
 
+/* Raw MFM CP/M / IBM PC disk images for the 1571's WD1770 (.img, .cpm, .mfm):
+ * standard 512-byte sector geometries (cylinder-interleaved: cyl, side, sector).
+ */
+static bool load_mfm(gcr_disk_t *d, const uint8_t *f, long size)
+{
+    static const struct {
+        long size;
+        uint8_t tracks, sides, spt, first_sec, size_code;
+    } geom[] = {
+        { 163840, 40, 1,  8, 1, 2 },   /* 160 KB (IBM PC SS 8 spt) */
+        { 184320, 40, 1,  9, 1, 2 },   /* 180 KB (IBM PC SS 9 spt) */
+        { 204800, 40, 1, 10, 0, 2 },   /* 200 KB (Kaypro II / Osborne DD) */
+        { 327680, 40, 2,  8, 1, 2 },   /* 320 KB (IBM PC DS 8 spt) */
+        { 368640, 40, 2,  9, 1, 2 },   /* 360 KB (IBM PC / C128 MFM DS 9 spt) */
+        { 409600, 40, 2, 10, 1, 2 },   /* 400 KB (Epson QX-10 / Kaypro IV DS 10 spt) */
+        { 737280, 80, 2,  9, 1, 2 },   /* 720 KB (DS 80 trk 9 spt) */
+        { 819200, 80, 2, 10, 1, 2 },   /* 800 KB (DS 80 trk 10 spt) */
+    };
+    for (size_t i = 0; i < sizeof(geom) / sizeof(geom[0]); i++) {
+        if (size == geom[i].size) {
+            d->image = cbm_malloc((size_t)size);
+            if (d->image == NULL) {
+                return false;
+            }
+            memcpy(d->image, f, (size_t)size);
+            d->image_size = (uint32_t)size;
+            d->mfm = true;
+            d->tracks = geom[i].tracks;
+            d->sides = geom[i].sides;
+            d->mfm_spt = geom[i].spt;
+            d->mfm_first_sec = geom[i].first_sec;
+            d->mfm_size_code = geom[i].size_code;
+            d->mfm_sec_size = (uint16_t)(128u << geom[i].size_code);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool gcr_load(gcr_disk_t *d, const char *path)
 {
     static bool tables;
@@ -368,6 +410,8 @@ bool gcr_load(gcr_disk_t *d, const char *path)
         if (has_ext(path, ".g64")) {
             ok = load_g64(d, f, size);
             d->sides = 1;
+        } else if (has_ext(path, ".img") || has_ext(path, ".cpm") || has_ext(path, ".mfm")) {
+            ok = load_mfm(d, f, size);
         } else {
             ok = load_d64(d, f, size, has_ext(path, ".d71"));
         }
@@ -388,6 +432,9 @@ bool gcr_load(gcr_disk_t *d, const char *path)
 
 bool gcr_dirty(const gcr_disk_t *d)
 {
+    if (d->mfm) {
+        return d->mfm_dirty;
+    }
     for (int i = 0; i < GCR_HALF_TRACKS * 2; i++) {
         if (d->dirty[i]) {
             return true;
@@ -404,6 +451,15 @@ bool gcr_flush(gcr_disk_t *d, uint32_t *sectors_written)
     FILE *fp = fopen(d->path, "r+b");
     if (fp == NULL) {
         return false;
+    }
+    if (d->mfm) {
+        d->mfm_dirty = false;
+        bool ok = fseek(fp, 0, SEEK_SET) == 0 && fwrite(d->image, 1, d->image_size, fp) == d->image_size;
+        fclose(fp);
+        if (ok && sectors_written) {
+            *sectors_written += 1;
+        }
+        return ok;
     }
     bool ok = true;
     for (int i = 0; i < GCR_HALF_TRACKS * 2 && ok; i++) {

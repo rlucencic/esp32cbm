@@ -10,14 +10,18 @@
 
 typedef struct gcr_disk {
     char path[256];
-    bool wp, g64;
+    bool wp, g64, mfm, mfm_dirty;
     int sides, tracks;
+    uint8_t mfm_spt;                    /* MFM sectors per track (8, 9, 10) */
+    uint8_t mfm_first_sec;              /* first sector ID (0 or 1) */
+    uint8_t mfm_size_code;              /* N: 0=128, 1=256, 2=512, 3=1024 */
+    uint16_t mfm_sec_size;              /* 128 << mfm_size_code */
     /* [side * GCR_HALF_TRACKS + half track]; track t is half track (t - 1) * 2 */
     uint8_t *track[GCR_HALF_TRACKS * 2];
     uint16_t len[GCR_HALF_TRACKS * 2];
     bool dirty[GCR_HALF_TRACKS * 2];
     uint32_t file_off[GCR_HALF_TRACKS * 2];     /* G64 */
-    uint8_t *image;                     /* D64/D71: the sectors */
+    uint8_t *image;                     /* D64/D71/MFM: the sectors */
     uint32_t image_size;
 } gcr_disk_t;
 

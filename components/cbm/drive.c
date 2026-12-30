@@ -70,10 +70,16 @@ typedef struct {
     cia_t cia;
     int side;
     bool fast_out;                  /* fast serial direction: out */
-    /* WD1770: status, track, sector, data; the command running until done_at */
+    /* WD1770: status, track, sector, data; MFM command state */
     uint8_t wd[4];
     uint8_t wd_cmd;
     uint64_t wd_done_at;
+    uint8_t wd_op;                  /* 0=idle, 1=read_sec, 2=write_sec, 3=read_addr, 4=write_trk */
+    uint8_t wd_multi;
+    uint8_t wd_addr_idx;
+    uint8_t wd_addr_buf[6];
+    uint32_t wd_off;
+    uint16_t wd_pos, wd_len;
 } drive_t;
 
 static drive_t s_drive[CBM_DRIVES];
@@ -427,7 +433,11 @@ static void drive_irq(via_t *v, bool on)
 
 /* ---- The 1571's WD1770 ---- */
 
-enum { WD_BUSY = 0x01, WD_TRACK0 = 0x04, WD_RNF = 0x10, WD_SPUN_UP = 0x20, WD_MOTOR = 0x80 };
+enum {
+    WD_BUSY = 0x01, WD_DRQ = 0x02, WD_TRACK0 = 0x04, WD_RNF = 0x10,
+    WD_SPUN_UP = 0x20, WD_WP = 0x40, WD_MOTOR = 0x80,
+};
+enum { WD_OP_IDLE = 0, WD_OP_READ_SEC = 1, WD_OP_WRITE_SEC = 2, WD_OP_READ_ADDR = 3, WD_OP_WRITE_TRK = 4 };
 
 /* Microseconds as this drive's cycles */
 static inline uint64_t us(const drive_t *d, uint32_t n)
@@ -435,9 +445,45 @@ static inline uint64_t us(const drive_t *d, uint32_t n)
     return (uint64_t)n * d->speed;
 }
 
+static uint16_t wd_crc16(const uint8_t *buf, int len)
+{
+    uint16_t crc = 0xFFFF;
+    for (int i = 0; i < len; i++) {
+        crc ^= (uint16_t)buf[i] << 8;
+        for (int b = 0; b < 8; b++) {
+            crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+/* Locate MFM sector at current head (cylinder, side) and sector register */
+static bool wd_locate(const drive_t *d, uint32_t *off_out)
+{
+    if (!d->inserted || !d->disk || !d->disk->mfm) {
+        return false;
+    }
+    const gcr_disk_t *dk = d->disk;
+    int cyl = d->half_track / 2;
+    int side = d->side;
+    int sec = d->wd[2];
+    if (cyl < 0 || cyl >= dk->tracks || side < 0 || side >= dk->sides ||
+        sec < dk->mfm_first_sec || sec >= dk->mfm_first_sec + dk->mfm_spt) {
+        return false;
+    }
+    uint32_t off = ((uint32_t)(cyl * dk->sides + side) * dk->mfm_spt + (uint32_t)(sec - dk->mfm_first_sec)) *
+                   dk->mfm_sec_size;
+    if (off + dk->mfm_sec_size > dk->image_size) {
+        return false;
+    }
+    *off_out = off;
+    return true;
+}
+
 static void wd_finish(drive_t *d)
 {
     uint8_t cmd = d->wd_cmd;
+    d->wd_op = WD_OP_IDLE;
     if (!(cmd & 0x80)) {
         /* type I: restore, seek, step (the 1571 moves the head itself:
          * only the track register)
@@ -461,21 +507,152 @@ static uint8_t wd_read(drive_t *d, int reg)
     if (reg == 0 && d->wd_done_at && d->cpu.cycles >= d->wd_done_at) {
         wd_finish(d);
     }
+    if (reg == 3 && (d->wd_op == WD_OP_READ_SEC || d->wd_op == WD_OP_READ_ADDR)) {
+        uint8_t v = d->wd[3];
+        d->wd_pos++;
+        if (d->wd_op == WD_OP_READ_ADDR) {
+            if (d->wd_pos < d->wd_len) {
+                d->wd[3] = d->wd_addr_buf[d->wd_pos];
+            } else {
+                d->wd_op = WD_OP_IDLE;
+                d->wd[0] = WD_MOTOR;
+            }
+        } else if (d->wd_pos < d->wd_len) {
+            d->wd[3] = d->disk->image[d->wd_off + d->wd_pos];
+        } else {
+            d->reads++;
+            if (d->wd_multi) {
+                d->wd[2]++;
+                if (wd_locate(d, &d->wd_off)) {
+                    d->wd_pos = 0;
+                    d->wd[3] = d->disk->image[d->wd_off];
+                    return v;
+                }
+            }
+            d->wd_op = WD_OP_IDLE;
+            d->wd[0] = WD_MOTOR;
+        }
+        return v;
+    }
     return d->wd[reg];
 }
 
 static void wd_write(drive_t *d, int reg, uint8_t v)
 {
+    if (reg == 3 && d->wd_op == WD_OP_WRITE_SEC) {
+        d->wd[3] = v;
+        if (d->disk && d->disk->mfm && d->wd_off + d->wd_pos < d->disk->image_size) {
+            d->disk->image[d->wd_off + d->wd_pos] = v;
+            d->disk->mfm_dirty = true;
+        }
+        d->wd_pos++;
+        if (d->wd_pos >= d->wd_len) {
+            d->writes++;
+            if (d->wd_multi) {
+                d->wd[2]++;
+                if (wd_locate(d, &d->wd_off)) {
+                    d->wd_pos = 0;
+                    return;
+                }
+            }
+            d->wd_op = WD_OP_IDLE;
+            d->wd[0] = WD_MOTOR;
+        }
+        return;
+    }
+    if (reg == 3 && d->wd_op == WD_OP_WRITE_TRK) {
+        d->wd[3] = v;
+        d->wd_pos++;
+        if (d->wd_pos >= d->wd_len) {
+            d->writes++;
+            d->wd_op = WD_OP_IDLE;
+            d->wd[0] = WD_MOTOR;
+        }
+        return;
+    }
     if (reg != 0) {
         d->wd[reg] = v;
         return;
     }
     if ((v & 0xF0) == 0xD0) {
-        d->wd[0] &= ~WD_BUSY;           /* force interrupt */
+        d->wd[0] &= ~(WD_BUSY | WD_DRQ);    /* force interrupt */
+        d->wd_op = WD_OP_IDLE;
         d->wd_done_at = 0;
         return;
     }
     d->wd_cmd = v;
+    d->wd_op = WD_OP_IDLE;
+    d->wd_done_at = 0;
+    /* Type II/III commands on an inserted MFM disk */
+    if ((v & 0x80) && d->inserted && d->disk && d->disk->mfm) {
+        const gcr_disk_t *dk = d->disk;
+        uint8_t top = v & 0xF0;
+        if (top == 0x80 || top == 0x90) {           /* Read Sector */
+            if (wd_locate(d, &d->wd_off)) {
+                d->wd_op = WD_OP_READ_SEC;
+                d->wd_multi = (top == 0x90);
+                d->wd_pos = 0;
+                d->wd_len = dk->mfm_sec_size;
+                d->wd[3] = dk->image[d->wd_off];
+                d->wd[0] = WD_MOTOR | WD_BUSY | WD_DRQ;
+                return;
+            }
+        } else if (top == 0xA0 || top == 0xB0) {    /* Write Sector */
+            if (dk->wp) {
+                d->wd[0] = WD_MOTOR | WD_WP;
+                return;
+            }
+            if (wd_locate(d, &d->wd_off)) {
+                d->wd_op = WD_OP_WRITE_SEC;
+                d->wd_multi = (top == 0xB0);
+                d->wd_pos = 0;
+                d->wd_len = dk->mfm_sec_size;
+                d->wd[0] = WD_MOTOR | WD_BUSY | WD_DRQ;
+                return;
+            }
+        } else if (top == 0xC0) {                   /* Read Address */
+            int cyl = d->half_track / 2;
+            int side = d->side;
+            if (cyl >= 0 && cyl < dk->tracks && side >= 0 && side < dk->sides) {
+                uint8_t r = (uint8_t)(dk->mfm_first_sec + (d->wd_addr_idx++ % dk->mfm_spt));
+                uint8_t id[8] = { 0xA1, 0xA1, 0xA1, 0xFE, (uint8_t)cyl, (uint8_t)side, r, dk->mfm_size_code };
+                uint16_t crc = wd_crc16(id, 8);
+                d->wd_addr_buf[0] = (uint8_t)cyl;
+                d->wd_addr_buf[1] = (uint8_t)side;
+                d->wd_addr_buf[2] = r;
+                d->wd_addr_buf[3] = dk->mfm_size_code;
+                d->wd_addr_buf[4] = (uint8_t)(crc >> 8);
+                d->wd_addr_buf[5] = (uint8_t)(crc & 0xFF);
+                d->wd[2] = (uint8_t)cyl;            /* WD1770 puts track address in sector reg */
+                d->wd_op = WD_OP_READ_ADDR;
+                d->wd_pos = 0;
+                d->wd_len = 6;
+                d->wd[3] = d->wd_addr_buf[0];
+                d->wd[0] = WD_MOTOR | WD_BUSY | WD_DRQ;
+                return;
+            }
+        } else if (top == 0xF0) {                   /* Write Track (format) */
+            if (dk->wp) {
+                d->wd[0] = WD_MOTOR | WD_WP;
+                return;
+            }
+            int cyl = d->half_track / 2;
+            int side = d->side;
+            if (cyl >= 0 && cyl < dk->tracks && side >= 0 && side < dk->sides) {
+                uint32_t toff = (uint32_t)(cyl * dk->sides + side) * dk->mfm_spt * dk->mfm_sec_size;
+                uint32_t tlen = (uint32_t)dk->mfm_spt * dk->mfm_sec_size;
+                if (toff + tlen <= dk->image_size) {
+                    memset(d->disk->image + toff, 0xE5, tlen);
+                    d->disk->mfm_dirty = true;
+                }
+                d->wd_op = WD_OP_WRITE_TRK;
+                d->wd_pos = 0;
+                d->wd_len = 6250;
+                d->wd[0] = WD_MOTOR | WD_BUSY | WD_DRQ;
+                return;
+            }
+        }
+    }
     d->wd[0] = WD_BUSY | WD_MOTOR;
     /* type I: some milliseconds; the others look for a sector for five
      * turns (200 ms each)
