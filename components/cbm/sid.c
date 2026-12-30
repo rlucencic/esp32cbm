@@ -21,6 +21,11 @@
 #define CYCLES_PER_SAMPLE   32
 #define EVENT_QUEUE         8192            /* power of two */
 
+static inline uint32_t sid_step(void)
+{
+    return cbm.cfg.ntsc ? 33u : CYCLES_PER_SAMPLE;
+}
+
 /* ---- One voice: shared by the emulation side (voice 3) and the render side ---- */
 
 typedef struct {
@@ -300,10 +305,11 @@ static inline int16_t clip16(int32_t v)
 
 static int16_t sample(void)
 {
+    uint32_t step = sid_step();
     voice_t *v = ren.v;
     for (int i = 0; i < 3; i++) {
-        osc_clock(&v[i], CYCLES_PER_SAMPLE);
-        env_clock(&v[i], CYCLES_PER_SAMPLE);
+        osc_clock(&v[i], step);
+        env_clock(&v[i], step);
     }
     /* hard sync: voice 1 from 3, 2 from 1, 3 from 2 */
     for (int i = 0; i < 3; i++) {
@@ -349,9 +355,10 @@ int CBM_HOT cbm_audio_render(int16_t *dst, int frames)
 {
     uint64_t limit = __atomic_load_n(&sid.now, __ATOMIC_ACQUIRE);
     uint32_t tail = sid.tail;
+    uint32_t step = sid_step();
     int done = 0;
-    while (done < frames && ren.pos + CYCLES_PER_SAMPLE <= limit) {
-        uint64_t end = ren.pos + CYCLES_PER_SAMPLE;
+    while (done < frames && ren.pos + step <= limit) {
+        uint64_t end = ren.pos + step;
         uint32_t head = __atomic_load_n(&sid.head, __ATOMIC_ACQUIRE);
         while (tail != head && sid.queue[tail % EVENT_QUEUE].time < end) {
             synth_write(sid.queue[tail % EVENT_QUEUE].reg, sid.queue[tail % EVENT_QUEUE].value);
@@ -370,7 +377,7 @@ int CBM_HOT cbm_audio_render(int16_t *dst, int frames)
 int cbm_audio_pending(void)
 {
     uint64_t now = __atomic_load_n(&sid.now, __ATOMIC_ACQUIRE);
-    return now > ren.pos ? (int)((now - ren.pos) / CYCLES_PER_SAMPLE) : 0;
+    return now > ren.pos ? (int)((now - ren.pos) / sid_step()) : 0;
 }
 
 void cbm_audio_enable(bool enable)

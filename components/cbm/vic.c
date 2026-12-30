@@ -805,6 +805,24 @@ void vic_line_end(void)
 
 void vic_frame_end(void)
 {
+    if (cbm.cfg.ntsc && cbm.cfg.frame) {
+        /* NTSC stops at raster line 262: fill remaining rows of the 300-line
+         * framebuffer with the current border colour so there is no stale strip.
+         */
+        uint16_t bcol = s_rgb[r[0x20] & 15];
+        int y0 = 263 - WIN_Y0;
+        for (int y = y0; y < CBM_SCREEN_HEIGHT; y++) {
+            uint16_t *dst = cbm.cfg.frame + y * WIN_W;
+            if (dst[0] != bcol || s_key[y] != 0) {
+                for (int x = 0; x < WIN_W; x++) {
+                    dst[x] = bcol;
+                }
+                s_key[y] = 0;
+                s_hash[y] = 0;
+                s_dirty = true;
+            }
+        }
+    }
     if (s_dirty) {
         s_dirty = false;
         s_sig++;

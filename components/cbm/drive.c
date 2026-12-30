@@ -101,11 +101,17 @@ static inline uint64_t mul_frac(uint64_t x, uint32_t k)
 
 static inline uint64_t to_drive_rel(uint64_t c)
 {
+    if (cbm.cfg.ntsc) {
+        return c - mul_frac(c, 95452762);   /* 22727 / 1022727 */
+    }
     return c + mul_frac(c, 64308030);   /* 14752 / 985248 */
 }
 
 static inline uint64_t to_computer_rel(uint64_t d)
 {
+    if (cbm.cfg.ntsc) {
+        return d + mul_frac(d, 97611722);   /* 22727 / 1000000 */
+    }
     return d - mul_frac(d, 63359358);   /* 14752 / 1000000 */
 }
 

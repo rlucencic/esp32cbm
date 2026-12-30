@@ -757,11 +757,13 @@ void CBM_HOT cbm_run_frame(void)
         m6502_nmi(c);                   /* RESTORE: NMI on the key's edge */
     }
     restore = input_restore();
-    for (int line = 0; line < CBM_LINES; line++) {
+    int lines = cbm.cfg.ntsc ? 263 : CBM_LINES;
+    int line_cycles = cbm.cfg.ntsc ? 65 : CBM_LINE_CYCLES;
+    for (int line = 0; line < lines; line++) {
         cbm.line = line;
-        cbm.line_start = start + (uint64_t)line * CBM_LINE_CYCLES;
+        cbm.line_start = start + (uint64_t)line * (uint64_t)line_cycles;
         vic_line_start(line);
-        uint64_t end = cbm.line_start + CBM_LINE_CYCLES;
+        uint64_t end = cbm.line_start + (uint64_t)line_cycles;
         while (cbm.clock < end) {
             if (cbm.clock >= s_next_event) {
                 cia_update(&cbm.cia1);
@@ -881,6 +883,16 @@ void cbm_get_chips(cbm_chips_t *c)
 cbm_model_t cbm_model(void)
 {
     return cbm.cfg.model;
+}
+
+int cbm_screen_hz(void)
+{
+    return cbm.cfg.ntsc ? 60 : CBM_SCREEN_HZ;
+}
+
+uint32_t cbm_clock_hz(void)
+{
+    return cbm.cfg.ntsc ? 1022727u : CBM_CLOCK_HZ;
 }
 
 void cbm_screen_mode(int *width, int *height)

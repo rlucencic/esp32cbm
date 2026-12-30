@@ -63,6 +63,7 @@ typedef struct {
     /* Optional REU (RAM Expansion Unit, $DF00-$DF0A): NULL/0 = none */
     uint8_t *reu;
     uint32_t reu_size;          /* power of two, e.g. 512*1024 or 2*1024*1024 */
+    bool ntsc;                  /* false = PAL (312 x 63, 50 Hz), true = NTSC (263 x 65, 60 Hz) */
 } cbm_config_t;
 
 typedef struct {
@@ -117,6 +118,8 @@ void cbm_run_frame(void);
 void cbm_get_status(cbm_status_t *status);
 void cbm_get_chips(cbm_chips_t *chips);
 cbm_model_t cbm_model(void);
+int cbm_screen_hz(void);            /* 50 (PAL) or 60 (NTSC) */
+uint32_t cbm_clock_hz(void);        /* 985248 (PAL) or 1022727 (NTSC) */
 uint8_t cbm_peek(uint16_t address); /* as the CPU sees it, no side effects */
 
 /* ---- Screen ---- */
